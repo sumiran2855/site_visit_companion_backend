@@ -110,6 +110,12 @@ export class AdminController {
     reply.send(ResponseUtil.success(null, 'User purged completely'));
   };
 
+  public reactivateUser = async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
+    const { id } = request.params as { id: string };
+    const updated = await this.authService.reactivateAccount(id);
+    reply.send(ResponseUtil.success(updated, 'User account reactivated successfully'));
+  };
+
   public runRetentionCleanup = async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
     const validated = AdminValidator.retentionCleanupSchema.parse(request.query || {});
     const result = await this.retentionService.cleanupExpiredVisits(validated.olderThanDays);

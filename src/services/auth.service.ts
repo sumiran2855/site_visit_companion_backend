@@ -10,7 +10,12 @@ import { SupabaseClientProvider } from '../database/supabase.client.js';
 import { NotFoundError } from '../errors/not-found.error.js';
 import { ConflictError } from '../errors/conflict.error.js';
 import { UnauthorizedError } from '../errors/unauthorized.error.js';
+import { ForbiddenError } from '../errors/forbidden.error.js';
 import { Logger } from '../utils/logger.js';
+
+export const ACCOUNT_RECOVERY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+export const EXPIRED_DEACTIVATION_MESSAGE =
+  'Your account has been deactivated, and the 7-day recovery period has expired. Please contact your administrator to request account reactivation.';
 
 export class AuthService {
   private readonly userRepo: IUserRepository;
@@ -221,7 +226,10 @@ export class AuthService {
     return true;
   }
 
-  public async login(email: string, password: string): Promise<{ token: string; user: IProfile }> {
+  public async login(
+    email: string,
+    password: string
+  ): Promise<{ token: string; user: IProfile; reactivated: boolean }> {
     const normalizedEmail = email.trim().toLowerCase();
     const client = SupabaseClientProvider.getInstance().getClient();
     const { data, error } = await client.auth.signInWithPassword({ email: normalizedEmail, password });
@@ -254,28 +262,120 @@ export class AuthService {
       throw new UnauthorizedError('Your account has been deactivated or rejected by an administrator.');
     }
 
+    const { profile: resolvedProfile, reactivated } = await this.resolveDeactivatedAccount(profile);
+
     // Ensure requestedCompany is populated if it was missing from earlier records
-    if (!profile.requestedCompany) {
-      const signupReq = await this.signupRepo.findByEmail(profile.email);
+    if (!resolvedProfile.requestedCompany) {
+      const signupReq = await this.signupRepo.findByEmail(resolvedProfile.email);
       if (signupReq?.requestedCompany) {
         try {
-          const updatedProfile = await this.userRepo.update(profile.id, {
+          const updatedProfile = await this.userRepo.update(resolvedProfile.id, {
             requestedCompany: signupReq.requestedCompany,
           });
           return {
             token: data.session.access_token,
             user: updatedProfile,
+            reactivated,
           };
         } catch {
-          profile.requestedCompany = signupReq.requestedCompany;
+          resolvedProfile.requestedCompany = signupReq.requestedCompany;
         }
       }
     }
 
     return {
       token: data.session.access_token,
-      user: profile,
+      user: resolvedProfile,
+      reactivated,
     };
+  }
+
+  /**
+   * Evaluates a deactivated account against the server-side 7-day recovery window.
+   * Automatically reactivates if within 7 days; throws 403 Forbidden if expired.
+   */
+  public async resolveDeactivatedAccount(
+    profile: IProfile
+  ): Promise<{ profile: IProfile; reactivated: boolean }> {
+    if (!profile.isDeactivated) {
+      return { profile, reactivated: false };
+    }
+
+    const deactivatedTime = profile.deactivatedAt ? new Date(profile.deactivatedAt).getTime() : NaN;
+    const elapsedMs = Number.isFinite(deactivatedTime) ? Date.now() - deactivatedTime : Number.POSITIVE_INFINITY;
+
+    if (elapsedMs >= 0 && elapsedMs <= ACCOUNT_RECOVERY_WINDOW_MS) {
+      const reactivatedProfile = await this.userRepo.update(profile.id, {
+        isDeactivated: false,
+        deactivatedAt: null,
+      });
+      this.logger.info(`Account automatically reactivated within 7-day recovery window`, {
+        userId: profile.id,
+        email: profile.email,
+      });
+      return { profile: reactivatedProfile, reactivated: true };
+    }
+
+    this.logger.warn(`Blocked login for expired deactivated account`, {
+      userId: profile.id,
+      email: profile.email,
+      deactivatedAt: profile.deactivatedAt,
+    });
+    throw new ForbiddenError(EXPIRED_DEACTIVATION_MESSAGE);
+  }
+
+  /**
+   * Soft-deactivates the authenticated user's account and starts the 7-day recovery window.
+   * Preserves all user data, roles, company assignments, and site visits.
+   */
+  public async deactivateAccount(
+    userId: string,
+    token?: string
+  ): Promise<{ deactivatedAt: string; recoveryDeadline: string }> {
+    const profile = await this.userRepo.findById(userId);
+    if (!profile) {
+      throw new NotFoundError('Profile not found');
+    }
+
+    const now = new Date();
+    const recoveryDeadline = new Date(now.getTime() + ACCOUNT_RECOVERY_WINDOW_MS);
+
+    await this.userRepo.update(userId, {
+      isDeactivated: true,
+      deactivatedAt: now,
+    });
+
+    if (token) {
+      await this.logout(token);
+    }
+
+    this.logger.info(`User account deactivated (7-day recovery started)`, {
+      userId,
+      email: profile.email,
+      deactivatedAt: now.toISOString(),
+    });
+
+    return {
+      deactivatedAt: now.toISOString(),
+      recoveryDeadline: recoveryDeadline.toISOString(),
+    };
+  }
+
+  /**
+   * Administrator reactivation for deactivated accounts (including expired >7 day accounts).
+   */
+  public async reactivateAccount(userId: string): Promise<IProfile> {
+    const profile = await this.userRepo.findById(userId);
+    if (!profile) {
+      throw new NotFoundError('Profile not found');
+    }
+
+    const updated = await this.userRepo.update(userId, {
+      isDeactivated: false,
+      deactivatedAt: null,
+    });
+    this.logger.info(`Account reactivated by administrator`, { userId, email: profile.email });
+    return updated;
   }
 
   public async getProfile(userId: string): Promise<IProfile> {

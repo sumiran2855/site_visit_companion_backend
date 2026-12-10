@@ -27,7 +27,20 @@ export class AuthController {
     if (!request.user) {
       throw new UnauthorizedError('Not authenticated');
     }
-    reply.send(ResponseUtil.success(request.user));
+    const payload = request.reactivated
+      ? { ...request.user, reactivated: true }
+      : request.user;
+    reply.send(ResponseUtil.success(payload));
+  };
+
+  public deactivateAccount = async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
+    if (!request.user) {
+      throw new UnauthorizedError('Not authenticated');
+    }
+    const authHeader = request.headers.authorization;
+    const token = authHeader && authHeader.startsWith('Bearer ') ? authHeader.substring(7) : undefined;
+    const result = await this.authService.deactivateAccount(request.user.id, token);
+    reply.send(ResponseUtil.success(result, 'Account deactivated successfully'));
   };
 
   public updateProfile = async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {

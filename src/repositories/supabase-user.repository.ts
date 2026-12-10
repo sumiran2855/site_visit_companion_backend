@@ -86,6 +86,14 @@ export class SupabaseUserRepository implements IUserRepository {
     if (updates.companyId !== undefined) dbUpdates['company_id'] = updates.companyId;
     if (updates.role !== undefined) dbUpdates['role'] = updates.role;
     if (updates.approvalStatus !== undefined) dbUpdates['approval_status'] = updates.approvalStatus;
+    if (updates.isDeactivated !== undefined) dbUpdates['is_deactivated'] = updates.isDeactivated;
+    if (updates.deactivatedAt !== undefined) {
+      dbUpdates['deactivated_at'] = updates.deactivatedAt
+        ? updates.deactivatedAt instanceof Date
+          ? updates.deactivatedAt.toISOString()
+          : new Date(updates.deactivatedAt).toISOString()
+        : null;
+    }
 
     const { data, error } = await this.client
       .from('profiles')
@@ -132,6 +140,8 @@ export class SupabaseUserRepository implements IUserRepository {
       companyId: data['company_id'] ? String(data['company_id']) : null,
       role,
       approvalStatus: (data['approval_status'] as SignupStatusType) ?? 'pending',
+      isDeactivated: Boolean(data['is_deactivated']),
+      deactivatedAt: data['deactivated_at'] ? new Date(String(data['deactivated_at'])) : null,
       createdAt: new Date(String(data['created_at'])),
       updatedAt: new Date(String(data['updated_at'])),
     };

@@ -20,6 +20,8 @@ export interface IProfile {
   companyId: string | null;
   role: UserRoleType;
   approvalStatus: SignupStatusType;
+  isDeactivated?: boolean;
+  deactivatedAt?: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }

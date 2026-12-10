@@ -11,6 +11,8 @@ export class UserModel implements IProfile {
   public companyId: string | null;
   public role: UserRoleType;
   public approvalStatus: SignupStatusType;
+  public isDeactivated: boolean;
+  public deactivatedAt: Date | null;
   public createdAt: Date;
   public updatedAt: Date;
 
@@ -27,6 +29,12 @@ export class UserModel implements IProfile {
         ? 'admin'
         : 'user';
     this.approvalStatus = data.approvalStatus;
+    this.isDeactivated = Boolean(data.isDeactivated);
+    this.deactivatedAt = data.deactivatedAt
+      ? data.deactivatedAt instanceof Date
+        ? data.deactivatedAt
+        : new Date(data.deactivatedAt)
+      : null;
     this.createdAt = data.createdAt instanceof Date ? data.createdAt : new Date(data.createdAt);
     this.updatedAt = data.updatedAt instanceof Date ? data.updatedAt : new Date(data.updatedAt);
   }

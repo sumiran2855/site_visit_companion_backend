@@ -8,7 +8,6 @@ import { ShareRoutes } from './share.routes.js';
 import { ExportRoutes } from './export.routes.js';
 import { PdfTemplateRoutes } from './pdf-template.routes.js';
 import { AdminRoutes } from './admin.routes.js';
-import { ResponseUtil } from '../utils/response.util.js';
 
 export class AppRouter {
   public static async registerRoutes(fastify: FastifyInstance): Promise<void> {

@@ -23,6 +23,7 @@ export class AdminRoutes {
     fastify.get('/members', this.controller.listMembers);
     fastify.patch('/members/:id/role', this.controller.updateUserRole);
     fastify.patch('/members/:id/company', this.controller.moveUserCompany);
+    fastify.post('/members/:id/reactivate', this.controller.reactivateUser);
     fastify.delete('/members/:id', this.controller.purgeUser);
 
     // Retention Cleanup

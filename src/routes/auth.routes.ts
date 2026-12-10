@@ -57,6 +57,7 @@ export class AuthRoutes {
       authenticatedScope.addHook('preHandler', this.authMiddleware.handle);
       authenticatedScope.get('/me', this.controller.me);
       authenticatedScope.patch('/profile', this.controller.updateProfile);
+      authenticatedScope.post('/deactivate', this.controller.deactivateAccount);
     });
   };
 }
