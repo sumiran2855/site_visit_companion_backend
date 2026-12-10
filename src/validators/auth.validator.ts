@@ -19,12 +19,7 @@ export class AuthValidator {
     companyId: z.string().uuid(),
     role: z
       .enum(['user', 'admin', 'standard', 'company_admin', 'super_admin'])
-      .transform((r) =>
-        r === 'admin' || r === 'super_admin' || r === 'company_admin'
-          ? 'admin'
-          : 'user'
-      )
-      .default('user'),
+      .default('standard'),
   });
 
   public static readonly updateProfileSchema = z.object({

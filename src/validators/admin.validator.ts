@@ -11,11 +11,7 @@ export class AdminValidator {
   });
 
   public static readonly updateUserRoleSchema = z.object({
-    role: z
-      .enum(['user', 'admin', 'standard', 'company_admin', 'super_admin'])
-      .transform((r) =>
-        r === 'admin' || r === 'super_admin' || r === 'company_admin' ? 'admin' : 'user'
-      ),
+    role: z.enum(['user', 'admin', 'standard', 'company_admin', 'super_admin']),
   });
 
   public static readonly moveUserCompanySchema = z.object({

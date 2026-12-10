@@ -19,7 +19,8 @@ export class SupabaseUserRepository implements IUserRepository {
       .maybeSingle();
 
     if (error || !data) return null;
-    return this.mapToProfile(data);
+    const meta = await this.getDeactivationMeta(String(data['id']));
+    return this.mapToProfile(data, meta);
   }
 
   public async findByEmail(email: string): Promise<IProfile | null> {
@@ -30,7 +31,8 @@ export class SupabaseUserRepository implements IUserRepository {
       .limit(1);
 
     if (error || !data || data.length === 0) return null;
-    return this.mapToProfile(data[0]);
+    const meta = await this.getDeactivationMeta(String(data[0]['id']));
+    return this.mapToProfile(data[0], meta);
   }
 
   public async findAllByCompanyId(companyId: string): Promise<IProfile[]> {
@@ -40,7 +42,8 @@ export class SupabaseUserRepository implements IUserRepository {
       .eq('company_id', companyId);
 
     if (error || !data) return [];
-    return data.map((d) => this.mapToProfile(d));
+    const metaMap = await this.getDeactivationMetaMap();
+    return data.map((d) => this.mapToProfile(d, metaMap.get(String(d['id']))));
   }
 
   public async findAll(): Promise<IProfile[]> {
@@ -49,7 +52,8 @@ export class SupabaseUserRepository implements IUserRepository {
       .select('*');
 
     if (error || !data) return [];
-    return data.map((d) => this.mapToProfile(d));
+    const metaMap = await this.getDeactivationMetaMap();
+    return data.map((d) => this.mapToProfile(d, metaMap.get(String(d['id']))));
   }
 
   public async create(profile: Omit<IProfile, 'createdAt' | 'updatedAt'>): Promise<IProfile> {
@@ -61,7 +65,7 @@ export class SupabaseUserRepository implements IUserRepository {
       middle_name: profile.middleName ?? null,
       requested_company: profile.requestedCompany ?? null,
       company_id: profile.companyId,
-      role: profile.role,
+      role: this.toDbRole(profile.role),
       approval_status: profile.approvalStatus,
     };
 
@@ -84,16 +88,8 @@ export class SupabaseUserRepository implements IUserRepository {
     if (updates.middleName !== undefined) dbUpdates['middle_name'] = updates.middleName;
     if (updates.requestedCompany !== undefined) dbUpdates['requested_company'] = updates.requestedCompany;
     if (updates.companyId !== undefined) dbUpdates['company_id'] = updates.companyId;
-    if (updates.role !== undefined) dbUpdates['role'] = updates.role;
+    if (updates.role !== undefined) dbUpdates['role'] = this.toDbRole(updates.role);
     if (updates.approvalStatus !== undefined) dbUpdates['approval_status'] = updates.approvalStatus;
-    if (updates.isDeactivated !== undefined) dbUpdates['is_deactivated'] = updates.isDeactivated;
-    if (updates.deactivatedAt !== undefined) {
-      dbUpdates['deactivated_at'] = updates.deactivatedAt
-        ? updates.deactivatedAt instanceof Date
-          ? updates.deactivatedAt.toISOString()
-          : new Date(updates.deactivatedAt).toISOString()
-        : null;
-    }
 
     const { data, error } = await this.client
       .from('profiles')
@@ -103,7 +99,14 @@ export class SupabaseUserRepository implements IUserRepository {
       .single();
 
     if (error) throw new Error(`Failed to update profile: ${error.message}`);
-    return this.mapToProfile(data);
+
+    const hasDeactivationUpdate =
+      updates.isDeactivated !== undefined || updates.deactivatedAt !== undefined;
+    const meta = hasDeactivationUpdate
+      ? await this.updateDeactivationMeta(id, updates.isDeactivated, updates.deactivatedAt)
+      : await this.getDeactivationMeta(id);
+
+    return this.mapToProfile(data, meta);
   }
 
   public async updateRole(id: string, role: UserRoleType): Promise<IProfile> {
@@ -123,12 +126,92 @@ export class SupabaseUserRepository implements IUserRepository {
     return !error;
   }
 
-  private mapToProfile(data: Record<string, unknown>): IProfile {
+  private toDbRole(role: UserRoleType): 'standard' | 'company_admin' | 'super_admin' {
+    if (role === 'super_admin') return 'super_admin';
+    if (role === 'company_admin' || role === 'admin') return 'company_admin';
+    return 'standard';
+  }
+
+  private extractDeactivationMeta(appMetadata: Record<string, unknown> | undefined): {
+    isDeactivated?: boolean;
+    deactivatedAt?: string | null;
+  } {
+    if (!appMetadata) return {};
+    return {
+      isDeactivated: Boolean(appMetadata['is_deactivated']),
+      deactivatedAt: appMetadata['deactivated_at'] ? String(appMetadata['deactivated_at']) : null,
+    };
+  }
+
+  private async getDeactivationMeta(userId: string): Promise<{
+    isDeactivated?: boolean;
+    deactivatedAt?: string | null;
+  }> {
+    const { data, error } = await this.client.auth.admin.getUserById(userId);
+    if (error || !data?.user) return {};
+    return this.extractDeactivationMeta(data.user.app_metadata as Record<string, unknown> | undefined);
+  }
+
+  private async getDeactivationMetaMap(): Promise<
+    Map<string, { isDeactivated?: boolean; deactivatedAt?: string | null }>
+  > {
+    const metaMap = new Map<string, { isDeactivated?: boolean; deactivatedAt?: string | null }>();
+    const { data, error } = await this.client.auth.admin.listUsers({ page: 1, perPage: 1000 });
+    if (error || !data?.users) return metaMap;
+    for (const user of data.users) {
+      metaMap.set(
+        user.id,
+        this.extractDeactivationMeta(user.app_metadata as Record<string, unknown> | undefined)
+      );
+    }
+    return metaMap;
+  }
+
+  private async updateDeactivationMeta(
+    userId: string,
+    isDeactivated?: boolean,
+    deactivatedAt?: Date | null
+  ): Promise<{ isDeactivated?: boolean; deactivatedAt?: string | null }> {
+    const { data: userData, error: fetchError } = await this.client.auth.admin.getUserById(userId);
+    if (fetchError || !userData?.user) {
+      throw new Error(`Failed to load auth user for deactivation update: ${fetchError?.message ?? 'User not found'}`);
+    }
+
+    const nextAppMeta: Record<string, unknown> = {
+      ...(userData.user.app_metadata ?? {}),
+    };
+    if (isDeactivated !== undefined) {
+      nextAppMeta['is_deactivated'] = isDeactivated;
+    }
+    if (deactivatedAt !== undefined) {
+      nextAppMeta['deactivated_at'] = deactivatedAt
+        ? deactivatedAt instanceof Date
+          ? deactivatedAt.toISOString()
+          : new Date(deactivatedAt).toISOString()
+        : null;
+    }
+
+    const { error: updateError } = await this.client.auth.admin.updateUserById(userId, {
+      app_metadata: nextAppMeta,
+    });
+    if (updateError) {
+      throw new Error(`Failed to update profile deactivation state: ${updateError.message}`);
+    }
+
+    return this.extractDeactivationMeta(nextAppMeta);
+  }
+
+  private mapToProfile(
+    data: Record<string, unknown>,
+    meta?: { isDeactivated?: boolean; deactivatedAt?: string | null }
+  ): IProfile {
     const rawRole = String(data['role'] ?? 'user');
     const role: UserRoleType =
       rawRole === 'admin' || rawRole === 'super_admin' || rawRole === 'company_admin'
         ? 'admin'
         : 'user';
+
+    const rawDeactivatedAt = data['deactivated_at'] ?? meta?.deactivatedAt;
 
     return {
       id: String(data['id']),
@@ -140,8 +223,8 @@ export class SupabaseUserRepository implements IUserRepository {
       companyId: data['company_id'] ? String(data['company_id']) : null,
       role,
       approvalStatus: (data['approval_status'] as SignupStatusType) ?? 'pending',
-      isDeactivated: Boolean(data['is_deactivated']),
-      deactivatedAt: data['deactivated_at'] ? new Date(String(data['deactivated_at'])) : null,
+      isDeactivated: Boolean(data['is_deactivated'] ?? meta?.isDeactivated),
+      deactivatedAt: rawDeactivatedAt ? new Date(String(rawDeactivatedAt)) : null,
       createdAt: new Date(String(data['created_at'])),
       updatedAt: new Date(String(data['updated_at'])),
     };

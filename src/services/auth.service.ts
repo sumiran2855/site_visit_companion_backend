@@ -332,21 +332,16 @@ export class AuthService {
     userId: string,
     token?: string
   ): Promise<{ deactivatedAt: string; recoveryDeadline: string }> {
-    const profile = await this.userRepo.findById(userId);
-    if (!profile) {
-      throw new NotFoundError('Profile not found');
-    }
-
     const now = new Date();
     const recoveryDeadline = new Date(now.getTime() + ACCOUNT_RECOVERY_WINDOW_MS);
 
-    await this.userRepo.update(userId, {
+    const profile = await this.userRepo.update(userId, {
       isDeactivated: true,
       deactivatedAt: now,
     });
 
     if (token) {
-      await this.logout(token);
+      void this.logout(token);
     }
 
     this.logger.info(`User account deactivated (7-day recovery started)`, {
